@@ -18,17 +18,24 @@ import '../widgets/app_loader.dart';
 import 'package:bloc_onboarding/utils/refresh_feedback.dart';
 import 'bottom_nav.dart';
 import 'owner_ai_insights_screen.dart';
-import 'owner_branch_clients_screen.dart';
 import 'owner_roles_permissions_screen.dart';
 import 'owner_sales_reports_screen.dart';
 import 'profile_screen.dart';
+import 'salons_screen.dart';
 import 'SalonReviews.dart';
 import 'ad.dart';
 
 class OwnerDashboardScreen extends StatefulWidget {
-  const OwnerDashboardScreen({super.key, this.onOpenMoreTab});
+  const OwnerDashboardScreen({
+    super.key,
+    this.onOpenMoreTab,
+    this.onOpenSalons,
+  });
 
   final VoidCallback? onOpenMoreTab;
+
+  /// Null when the user is not allowed to view salons.
+  final VoidCallback? onOpenSalons;
 
   @override
   State<OwnerDashboardScreen> createState() => _OwnerDashboardScreenState();
@@ -341,10 +348,13 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
 
   void _openBookingsTab() {
     final hasSalon = _branchOptions.isNotEmpty && _selectedBranchId != null;
-    final targetTabIndex = hasSalon ? 1 : 2;
+    if (!hasSalon) {
+      widget.onOpenSalons?.call();
+      return;
+    }
 
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => BottomNav(tabIndex: targetTabIndex)),
+      MaterialPageRoute(builder: (_) => const BottomNav(tabIndex: 1)),
       (route) => false,
     );
   }
@@ -363,15 +373,6 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => const ProfileScreen()),
     );
-  }
-
-  void _openDashboardDrawer(BuildContext scaffoldContext) {
-    if (_selectedBranchId == null || _branchOptions.isEmpty) {
-      Fluttertoast.showToast(msg: context.t('Please add a salon first'));
-      return;
-    }
-
-    Scaffold.of(scaffoldContext).openDrawer();
   }
 
   List<Map<String, dynamic>> _mapList(String key) {
@@ -400,6 +401,7 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
       drawer: OwnerDashboardDrawer(
         onOpen: _openDrawerRoute,
         selectedBranchId: _selectedBranchId,
+        hasSalon: hasSalon,
       ),
       appBar: buildProfileSubpageAppBar(
         title: context.t('Dashboard'),
@@ -407,11 +409,11 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
         toolbarHeight: 58,
         leading: Builder(
           builder: (context) => IconButton(
-            icon: Icon(
+            icon: const Icon(
               Icons.menu_rounded,
-              color: hasSalon ? AppColors.starColor : const Color(0xFFBDB5AE),
+              color: AppColors.starColor,
             ),
-            onPressed: () => _openDashboardDrawer(context),
+            onPressed: () => Scaffold.of(context).openDrawer(),
             tooltip: context.t('Menu'),
           ),
         ),
@@ -446,7 +448,9 @@ class _OwnerDashboardScreenState extends State<OwnerDashboardScreen> {
                 else if (_selectedBranchId == null && !_isLoadingDashboard)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 72, 16, 0),
-                    child: const _DashboardNoSalonState(),
+                    child: _DashboardNoSalonState(
+                      onOpenSalons: widget.onOpenSalons,
+                    ),
                   )
                 else if (_selectedBranchId != null) ...[
                   if (_branchOptions.length > 1) _buildBranchSelector(),
@@ -811,10 +815,15 @@ class OwnerDashboardDrawer extends StatefulWidget {
     super.key,
     required this.onOpen,
     required this.selectedBranchId,
+    required this.hasSalon,
   });
 
   final ValueChanged<Widget> onOpen;
   final int? selectedBranchId;
+
+  /// Without a salon only the Salons entry can be opened; every other entry
+  /// asks the user to add a salon first.
+  final bool hasSalon;
 
   @override
   State<OwnerDashboardDrawer> createState() => _OwnerDashboardDrawerState();
@@ -1038,15 +1047,14 @@ class _OwnerDashboardDrawerState extends State<OwnerDashboardDrawer> {
           case final group?)
         group,
       if (drawerTile(
-        id: 'clients',
+        id: 'salons',
         item: _DashboardDrawerItem(
-          icon: Icons.groups_outlined,
-          label: context.t('Clients'),
-          permissions: const ['clients.view'],
-          screen: const OwnerBranchClientsScreen(),
+          icon: Icons.storefront_outlined,
+          label: context.t('Salons'),
+          permissions: const ['salons.view'],
+          screen: const SalonsScreen(),
         ),
-        onTap: () =>
-            _openDrawerItem('clients', const OwnerBranchClientsScreen()),
+        onTap: () => _openDrawerItem('salons', const SalonsScreen()),
       )
           case final tile?)
         tile,
@@ -1245,7 +1253,14 @@ class _OwnerDashboardDrawerState extends State<OwnerDashboardDrawer> {
     });
   }
 
+  bool _blockedWithoutSalon() {
+    if (widget.hasSalon) return false;
+    Fluttertoast.showToast(msg: context.t('Please add a salon first'));
+    return true;
+  }
+
   void _openDrawerChild(_DashboardDrawerChildItem item) {
+    if (_blockedWithoutSalon()) return;
     setState(() {
       _selectedDrawerItem = item.id;
       _expandedGroups
@@ -1256,6 +1271,7 @@ class _OwnerDashboardDrawerState extends State<OwnerDashboardDrawer> {
   }
 
   void _openDrawerItem(String id, Widget screen) {
+    if (id != 'salons' && _blockedWithoutSalon()) return;
     setState(() {
       _selectedDrawerItem = id;
       _expandedGroups.clear();
@@ -1545,7 +1561,9 @@ class _DashboardAvatarFallback extends StatelessWidget {
 }
 
 class _DashboardNoSalonState extends StatelessWidget {
-  const _DashboardNoSalonState();
+  const _DashboardNoSalonState({this.onOpenSalons});
+
+  final VoidCallback? onOpenSalons;
 
   @override
   Widget build(BuildContext context) {
@@ -1605,6 +1623,19 @@ class _DashboardNoSalonState extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           ),
+          if (onOpenSalons != null) ...[
+            const SizedBox(height: 18),
+            ElevatedButton.icon(
+              onPressed: onOpenSalons,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.starColor,
+                foregroundColor: Colors.white,
+                elevation: 0,
+              ),
+              icon: const Icon(Icons.add_rounded, size: 18),
+              label: Text(context.t('Add Salon')),
+            ),
+          ],
           const SizedBox(height: 22),
           const Row(
             children: [

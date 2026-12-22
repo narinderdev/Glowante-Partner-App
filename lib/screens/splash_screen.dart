@@ -9,6 +9,7 @@ import 'package:bloc_onboarding/screens/UpdateProfileScreen.dart';
 import 'package:bloc_onboarding/screens/role_selection_screen.dart';
 import '../services/app_update_gate.dart';
 import '../services/navigation_service.dart';
+import '../services/push_notification_service.dart';
 import '../services/stylist_branch_selection.dart';
 import '../services/token_expiration_service.dart';
 import '../services/user_role_session.dart';
@@ -43,12 +44,27 @@ class _SplashScreenState extends State<SplashScreen> {
     if (!mounted) return;
 
     await _checkLoginStatus(); // 👈 check token after animation, always routes onward
+    await _registerPushForReturningUser();
 
     // Gate on the minimum supported version (Firebase Remote Config) only
     // *after* routing to login/home/onboarding, as an overlay on top of
     // that screen — never blocks or interrupts the splash sequence itself.
     // Same shared gate the mid-session (any-screen) checks in MyApp use.
     unawaited(AppUpdateGate.instance.checkAndShowIfNeeded(appNavigatorKey));
+  }
+
+  // OTP verify registers the FCM token only at login. A user who is already
+  // logged in never passes through it again, so without this call an app
+  // update, a rotated token or a failed first sync leaves the backend without
+  // a valid token and booking pushes silently stop. The OS shows its
+  // permission prompt only while undecided. Runs after routing so the prompt
+  // appears over the home screen, and never blocks startup.
+  Future<void> _registerPushForReturningUser() async {
+    final prefs = await SharedPreferences.getInstance();
+    if ((prefs.getString('user_token') ?? '').isEmpty) return;
+    unawaited(
+      PushNotificationService.instance.requestPermissionAndRegisterToken(),
+    );
   }
 
   Future<void> startSplashAnimation() async {
@@ -159,7 +175,7 @@ class _SplashScreenState extends State<SplashScreen> {
           MaterialPageRoute(
             builder: (_) => usesStylistShell
                 ? const StylistBottomNav(tabIndex: 0)
-                : const BottomNav(tabIndex: 2),
+                : const BottomNav(tabIndex: 0),
           ),
         );
       } else {

@@ -26,10 +26,10 @@ class OwnerBranchClientsScreen extends StatefulWidget {
 
   @override
   State<OwnerBranchClientsScreen> createState() =>
-      _OwnerBranchClientsScreenState();
+      OwnerBranchClientsScreenState();
 }
 
-class _OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
+class OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
   static const double _nameColWidth = 220;
   static const double _visitsColWidth = 120;
   static const double _spendColWidth = 140;
@@ -59,6 +59,7 @@ class _OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
   bool _isLoadingBranches = true;
   bool _isLoadingClients = false;
   bool _isExporting = false;
+  int _clientsLoadSerial = 0;
   String? _errorMessage;
 
   @override
@@ -81,6 +82,14 @@ class _OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
     _tableHorizontalScrollController.dispose();
     _tableVerticalScrollController.dispose();
     super.dispose();
+  }
+
+  /// Called by the bottom bar each time the Clients tab is opened, so the list
+  /// follows bookings and branch changes made in other tabs.
+  Future<void> refreshFromCurrentSelection() async {
+    if (_isLoadingBranches) return;
+    _currentPage = 1;
+    await _loadData();
   }
 
   Future<void> _loadData() async {
@@ -320,6 +329,8 @@ class _OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
       'load_clients_started',
       details: 'branchId=$branchId, saveSelection=$saveSelection',
     );
+    // A slower, older request must not overwrite the branch loaded after it.
+    final loadSerial = ++_clientsLoadSerial;
     setState(() {
       _isLoadingClients = true;
       _errorMessage = null;
@@ -348,7 +359,7 @@ class _OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
         );
       }
 
-      if (!mounted) return;
+      if (!mounted || loadSerial != _clientsLoadSerial) return;
       setState(() {
         _selectedBranchId = branchId;
         _dashboardData = dashboardData;
@@ -360,7 +371,7 @@ class _OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
         details: 'branchId=$branchId, clients=${clients.length}',
       );
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || loadSerial != _clientsLoadSerial) return;
       setState(() {
         _isLoadingClients = false;
         _errorMessage = error.toString();
@@ -1900,6 +1911,7 @@ class _OwnerBranchClientsScreenState extends State<OwnerBranchClientsScreen> {
       backgroundColor: const Color(0xFFFBF9F8),
       appBar: buildProfileSubpageAppBar(
         title: context.t('Clients'),
+        automaticallyImplyLeading: false,
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 12),

@@ -1,7 +1,7 @@
 name: bloc_onboarding
 description: "A new Flutter project."
 publish_to: 'none'
-version: 2.0.11+78
+version: 2.0.12+83
 
 environment:
   sdk: ">=3.2.0 <4.0.0"

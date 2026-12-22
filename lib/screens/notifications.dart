@@ -18,6 +18,13 @@ class NotificationsScreen extends StatefulWidget {
 class _NotificationsScreenState extends State<NotificationsScreen> {
   List<LocalNotificationItem> _items = const [];
   bool _isLoading = true;
+  bool _isLoadingMore = false;
+  bool _hasMore = false;
+  // The server could not be reached; showing pushes saved on this phone.
+  bool _isOffline = false;
+  int _page = 1;
+  // Bumped on every reload or clear so older responses are ignored.
+  int _loadSerial = 0;
 
   @override
   void initState() {
@@ -26,21 +33,84 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   }
 
   Future<void> _loadNotifications() async {
+    final serial = ++_loadSerial;
     if (mounted) {
-      setState(() => _isLoading = true);
+      setState(() {
+        _isLoading = true;
+        _isLoadingMore = false;
+      });
     }
-    final items = await NotificationStore.load();
-    if (!mounted) return;
+    final page = await NotificationStore.fetchPage(1);
+    final items = page?.items ?? await NotificationStore.load();
+    if (!mounted || serial != _loadSerial) return;
     setState(() {
       _items = items;
+      _page = 1;
+      _hasMore = page?.hasMore ?? false;
+      _isOffline = page == null;
       _isLoading = false;
     });
   }
 
+  Future<void> _loadMore() async {
+    if (_isLoading || _isLoadingMore || !_hasMore) return;
+    final serial = _loadSerial;
+    setState(() => _isLoadingMore = true);
+    final page = await NotificationStore.fetchPage(_page + 1);
+    if (!mounted || serial != _loadSerial) return;
+    setState(() {
+      _isLoadingMore = false;
+      if (page == null) return; // Scrolling again retries.
+      // A notification that arrived meanwhile shifts the pages by one.
+      final knownIds = _items.map((item) => item.id).toSet();
+      _items = [
+        ..._items,
+        ...page.items.where((item) => !knownIds.contains(item.id)),
+      ];
+      _page += 1;
+      _hasMore = page.hasMore;
+    });
+  }
+
   Future<void> _clearNotifications() async {
-    await NotificationStore.clear();
+    _loadSerial++;
+    await NotificationStore.clear(
+      newest: _items
+          .map((item) => item.receivedAt)
+          .reduce((a, b) => a.isAfter(b) ? a : b),
+    );
     if (!mounted) return;
-    setState(() => _items = const []);
+    setState(() {
+      _items = const [];
+      _hasMore = false;
+      _isLoading = false;
+      _isLoadingMore = false;
+    });
+  }
+
+  Widget _buildOfflineNotice() {
+    return Container(
+      width: double.infinity,
+      color: const Color(0xFFF6EFE3),
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              translateText('Could not load the latest notifications.'),
+              style: const TextStyle(color: Color(0xFF6F665E), fontSize: 13),
+            ),
+          ),
+          TextButton(
+            onPressed: _loadNotifications,
+            child: Text(
+              translateText('Retry'),
+              style: const TextStyle(color: AppColors.starColor),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -63,7 +133,22 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             ),
         ],
       ),
-      body: Stack(
+      body: Column(
+        children: [
+          if (_isOffline && !_isLoading) _buildOfflineNotice(),
+          Expanded(child: _buildList()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildList() {
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.metrics.extentAfter < 400) _loadMore();
+        return false;
+      },
+      child: Stack(
         children: [
           RefreshIndicator(
             color: AppColors.starColor,
@@ -93,9 +178,18 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 : ListView.separated(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-                    itemCount: _items.length,
+                    itemCount: _items.length + (_isLoadingMore ? 1 : 0),
                     separatorBuilder: (_, __) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
+                      if (index == _items.length) {
+                        return Center(
+                          child: AppLoader.inline(
+                            size: 22,
+                            strokeWidth: 2,
+                            color: AppColors.starColor,
+                          ),
+                        );
+                      }
                       return _NotificationCard(item: _items[index]);
                     },
                   ),

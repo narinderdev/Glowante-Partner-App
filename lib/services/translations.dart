@@ -261,6 +261,8 @@ class AppTranslations {
       'No branches found for this salon': 'No branches found for this salon',
       'No deals available': 'No deals available',
       'No branches available': 'No branches available',
+      'Your account has no branch in this salon. Add a branch, or ask the salon owner to give you access.':
+          'Your account has no branch in this salon. Add a branch, or ask the salon owner to give you access.',
       'No data available': 'No data available',
       'No packages available': 'No packages available',
       'No reviews found': 'No reviews found',
@@ -1261,6 +1263,8 @@ class AppTranslations {
       'No branches found for this salon': 'इस सैलून के लिए कोई शाखा नहीं मिली',
       'No deals available': 'कोई डील उपलब्ध नहीं',
       'No branches available': 'कोई शाखा उपलब्ध नहीं',
+      'Your account has no branch in this salon. Add a branch, or ask the salon owner to give you access.':
+          'इस सैलून में आपके खाते की कोई शाखा नहीं है। शाखा जोड़ें या सैलून मालिक से एक्सेस माँगें।',
       'No data available': 'कोई डेटा उपलब्ध नहीं',
       'No packages available': 'कोई पैकेज उपलब्ध नहीं',
       'No reviews found': 'कोई समीक्षा नहीं मिली',
@@ -2471,6 +2475,8 @@ class AppTranslations {
       'No more services available to add':
           'जोड़ने के लिए और कोई सेवाएँ उपलब्ध नहीं हैं',
       'No notifications yet': 'अभी तक कोई सूचना नहीं',
+      'Could not load the latest notifications.':
+          'नई सूचनाएं लोड नहीं हो सकीं।',
       'No opportunities yet': 'अभी तक कोई अवसर नहीं',
       'No overrides set for this service.':
           'इस सेवा के लिए कोई ओवरराइड सेट नहीं है.',

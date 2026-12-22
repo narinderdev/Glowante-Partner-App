@@ -17,6 +17,9 @@ import UserNotifications
     Messaging.messaging().delegate = self
     application.registerForRemoteNotifications()
 
+    // Keep this here rather than in didInitializeImplicitFlutterEngine (Flutter's
+    // UIScene template): firebase_messaging sets itself up when launching
+    // finishes, which is before the scene creates the Flutter engine.
     GeneratedPluginRegistrant.register(with: self)
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
@@ -38,25 +41,14 @@ import UserNotifications
     )
   }
 
-  @available(iOS 10.0, *)
   override func userNotificationCenter(
     _ center: UNUserNotificationCenter,
     willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
-    if #available(iOS 14.0, *) {
-      completionHandler([.banner, .badge, .sound])
-    } else {
-      completionHandler([.alert, .badge, .sound])
-    }
+    completionHandler([.banner, .badge, .sound])
   }
 
-  @available(iOS 10.0, *)
-  override func userNotificationCenter(
-    _ center: UNUserNotificationCenter,
-    didReceive response: UNNotificationResponse,
-    withCompletionHandler completionHandler: @escaping () -> Void
-  ) {
-    completionHandler()
-  }
+  // Notification taps are left to FlutterAppDelegate, which passes them to the
+  // Firebase and local notification plugins so the app can open the booking.
 }

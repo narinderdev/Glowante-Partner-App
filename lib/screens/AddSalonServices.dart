@@ -252,7 +252,7 @@ class _AddSalonServicesState extends State<AddSalonServices> {
           }
           context.read<AddSalonCubit>().resetStatus();
           Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (_) => BottomNav(tabIndex: 2)),
+            MaterialPageRoute(builder: (_) => const BottomNav(openSalons: true)),
             (route) => false,
           );
         }

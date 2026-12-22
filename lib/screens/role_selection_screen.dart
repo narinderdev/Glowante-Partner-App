@@ -196,7 +196,7 @@ class RoleSelectionScreen extends StatefulWidget {
 
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(
-        builder: (_) => const BottomNav(tabIndex: 2),
+        builder: (_) => const BottomNav(tabIndex: 0),
       ),
       (route) => false,
     );

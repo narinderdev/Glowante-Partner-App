@@ -453,6 +453,7 @@ class ApiService {
   static const String logoutAllUser = "auth/v2/logout-all";
   static const String refreshTokenEndpoint = "auth/v2/token/refresh";
   static const String deviceTokenEndpoint = "notifications/device-token";
+  static const String userNotificationsEndpoint = "user/notifications";
   static const String deleteUser = "users/delete";
   static const String deleteAccount = "users/delete-account";
   static const String serviceCatalog = "service-catalog";
@@ -1492,6 +1493,18 @@ class ApiService {
       endpoint: deviceTokenEndpoint,
       debugTag: 'UpdateDeviceToken',
       body: {'deviceToken': deviceToken},
+    );
+  }
+
+  /// The signed-in user's notification history, newest first.
+  Future<Map<String, dynamic>> getUserNotifications({
+    int page = 1,
+    int limit = 20,
+  }) {
+    return _authorizedJsonRequest(
+      method: 'GET',
+      endpoint: '$userNotificationsEndpoint?page=$page&limit=$limit',
+      debugTag: 'GetUserNotifications',
     );
   }
 

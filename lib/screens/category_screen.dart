@@ -130,36 +130,6 @@ String _catalogSortLabel(Map<String, dynamic> item) {
   return '';
 }
 
-IconData _catalogIconForCategory(Map<String, dynamic> category) {
-  final name = (category['displayName'] ?? category['name'] ?? '')
-      .toString()
-      .toLowerCase();
-  if (name.contains('hair') || name.contains('cut') || name.contains('salon')) {
-    return Icons.content_cut_rounded;
-  }
-  if (name.contains('men') ||
-      name.contains('beard') ||
-      name.contains('groom')) {
-    return Icons.face_retouching_natural_rounded;
-  }
-  if (name.contains('spa') ||
-      name.contains('massage') ||
-      name.contains('therapy')) {
-    return Icons.spa_rounded;
-  }
-  if (name.contains('nail') ||
-      name.contains('manicure') ||
-      name.contains('pedicure')) {
-    return Icons.back_hand_rounded;
-  }
-  if (name.contains('make') ||
-      name.contains('beauty') ||
-      name.contains('facial')) {
-    return Icons.brush_rounded;
-  }
-  return Icons.room_service_rounded;
-}
-
 int _compareCatalogItems(
   Map<String, dynamic> first,
   Map<String, dynamic> second,
@@ -289,8 +259,6 @@ class CategoryScreen extends StatefulWidget {
 }
 
 class CategoryScreenState extends State<CategoryScreen> {
-  final Map<int, bool> _expandedCategories = {};
-  final Map<int, bool> _expandedSubcategories = {};
   final Map<int, GlobalKey> _filterChipKeys = {};
   final Map<int, GlobalKey> _categoryItemKeys = {};
   final Map<int, GlobalKey> _subcategoryItemKeys = {};
@@ -302,6 +270,7 @@ class CategoryScreenState extends State<CategoryScreen> {
   final TextEditingController _catalogSearchController =
       TextEditingController();
   String _catalogQuery = '';
+  // Null (or a category that no longer exists) means the first category.
   int? _selectedFilterCategoryId;
   double? _pendingScrollOffset;
   bool _syncingBookingsSelection = false;
@@ -315,6 +284,11 @@ class CategoryScreenState extends State<CategoryScreen> {
     if (value is String) return int.tryParse(value);
     return int.tryParse(value.toString());
   }
+
+  /// The catalog belongs to a branch, so nothing can be loaded or changed while
+  /// this is null. Never stand in the salon id for it: ids of salons and
+  /// branches overlap, so that would open some other branch's catalog.
+  int? get _selectedBranchId => _asInt(_selectedSalon?['branchId']);
 
   Map<String, dynamic> _enrichSalonSelection(
     Map<String, dynamic> selection,
@@ -366,7 +340,7 @@ class CategoryScreenState extends State<CategoryScreen> {
         for (final rawBranch in branches) {
           if (rawBranch is! Map) continue;
           final branchId = _asInt(rawBranch['id']);
-          if (selectedBranchId == null || branchId == selectedBranchId) {
+          if (branchId != null && branchId == selectedBranchId) {
             return true;
           }
         }
@@ -431,16 +405,13 @@ class CategoryScreenState extends State<CategoryScreen> {
       if (!mounted) return;
       setState(() {
         _selectedSalon = null;
-        _expandedCategories.clear();
-        _expandedSubcategories.clear();
       });
       context.read<CategoryCubit>().resetCategories();
       return;
     }
 
     final persisted = await StylistBranchSelectionStore.load();
-    final currentBranchId = _asInt(_selectedSalon?['branchId']) ??
-        _asInt(_selectedSalon?['salonId']);
+    final currentBranchId = _selectedBranchId;
     if (persisted.branchId == null || persisted.branchId != currentBranchId) {
       await salonCubit.loadSalons();
       final refreshedSalons = salonCubit.state.salons
@@ -508,8 +479,6 @@ class CategoryScreenState extends State<CategoryScreen> {
         if (!mounted) return;
         setState(() {
           _selectedSalon = null;
-          _expandedCategories.clear();
-          _expandedSubcategories.clear();
         });
         context.read<CategoryCubit>().resetCategories();
         _autoPickFirstSalon(SalonListState(
@@ -538,8 +507,6 @@ class CategoryScreenState extends State<CategoryScreen> {
       if (!isSameBranch) {
         setState(() {
           _selectedSalon = nextSelection;
-          _expandedCategories.clear();
-          _expandedSubcategories.clear();
         });
         context.read<SalonListCubit>().setSelectedSalon(nextSelection);
         categoryCubit.resetCategories();
@@ -591,8 +558,7 @@ class CategoryScreenState extends State<CategoryScreen> {
       return;
     }
 
-    final int? branchId = _asInt(_selectedSalon?['branchId']) ??
-        _asInt(_selectedSalon?['salonId']);
+    final branchId = _selectedBranchId;
     if (branchId == null) {
       _toast(translateText('Missing branch information.'));
       return;
@@ -638,9 +604,15 @@ class CategoryScreenState extends State<CategoryScreen> {
 
     final categoryId = _asInt(match?['id']);
     if (categoryId == null) return;
+    _selectCategory(categoryId);
+  }
+
+  /// Shows [categoryId] on its own, leaving any search results.
+  void _selectCategory(int categoryId) {
+    _catalogSearchController.clear();
     setState(() {
+      _catalogQuery = '';
       _selectedFilterCategoryId = categoryId;
-      _expandedCategories[categoryId] = true;
     });
     _ensureFilterChipVisible(categoryId);
   }
@@ -666,32 +638,18 @@ class CategoryScreenState extends State<CategoryScreen> {
     if (categoryId == null) return;
 
     _pendingScrollOffset = null;
-    _catalogSearchController.clear();
-    setState(() {
-      _catalogQuery = '';
-      _expandedCategories
-        ..clear()
-        ..[categoryId] = true;
-      _expandedSubcategories.clear();
-      if (subCategoryId != null) {
-        _expandedSubcategories[subCategoryId] = true;
-      }
-      _selectedFilterCategoryId = categoryId;
-    });
-
-    _ensureFilterChipVisible(categoryId);
+    _selectCategory(categoryId);
+    // Looked up after the rebuild: the category may not have been on screen.
     _ensureCatalogTargetVisible(
-      subCategoryId == null
-          ? _categoryItemKeys[categoryId]
-          : _subcategoryItemKeys[subCategoryId] ??
-              _categoryItemKeys[categoryId],
+      () =>
+          _subcategoryItemKeys[subCategoryId] ?? _categoryItemKeys[categoryId],
     );
   }
 
-  void _ensureCatalogTargetVisible(GlobalKey? key) {
+  void _ensureCatalogTargetVisible(GlobalKey? Function() findKey) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final targetContext = key?.currentContext;
+        final targetContext = findKey()?.currentContext;
         if (targetContext == null) return;
         Scrollable.ensureVisible(
           targetContext,
@@ -709,9 +667,8 @@ class CategoryScreenState extends State<CategoryScreen> {
     required int categoryId,
   }) async {
     _dismissCatalogKeyboard();
-    if (_selectedSalon == null) return;
-
-    final branchId = _selectedSalon!['branchId'] as int;
+    final branchId = _selectedBranchId;
+    if (branchId == null) return;
 
     await showDialog<void>(
       context: context,
@@ -730,7 +687,8 @@ class CategoryScreenState extends State<CategoryScreen> {
   }
 
   Future<void> _confirmDeleteCategory(Map<String, dynamic> category) async {
-    if (_selectedSalon == null) return;
+    final branchId = _selectedBranchId;
+    if (branchId == null) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -746,7 +704,6 @@ class CategoryScreenState extends State<CategoryScreen> {
 
     _rememberScrollPosition();
 
-    final branchId = _selectedSalon!['branchId'] as int;
     final deletedCategoryId = category['id'] as int;
     final categoryCubit = context.read<CategoryCubit>();
     debugPrint('🗑️ DELETE CATEGORY START categoryId=$deletedCategoryId');
@@ -775,7 +732,6 @@ class CategoryScreenState extends State<CategoryScreen> {
           _selectedFilterCategoryId = null;
         }
 
-        _expandedCategories.remove(deletedCategoryId);
         _categoryItemKeys.remove(deletedCategoryId);
       });
       await _refreshData();
@@ -788,7 +744,8 @@ class CategoryScreenState extends State<CategoryScreen> {
   Future<void> _confirmDeleteSubCategory(
     Map<String, dynamic> subCategory,
   ) async {
-    if (_selectedSalon == null) return;
+    final branchId = _selectedBranchId;
+    if (branchId == null) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -803,7 +760,6 @@ class CategoryScreenState extends State<CategoryScreen> {
     if (!mounted || confirmed != true) return;
 
     _rememberScrollPosition();
-    final branchId = _selectedSalon!['branchId'] as int;
     try {
       await context.read<CategoryCubit>().deleteSubCategory(
             branchId,
@@ -836,10 +792,9 @@ class CategoryScreenState extends State<CategoryScreen> {
 
   // ---------- EDIT SERVICE ----------
   Future<void> _showUpdateServiceSheet(Map<String, dynamic> service) async {
-    if (_selectedSalon == null) return;
+    final branchId = _selectedBranchId;
+    if (branchId == null) return;
     _rememberScrollPosition();
-    final branchId = _selectedSalon?['branchId'] as int? ??
-        _selectedSalon!['salonId'] as int;
     final result = await Navigator.push<Object?>(
       context,
       MaterialPageRoute(
@@ -873,7 +828,8 @@ class CategoryScreenState extends State<CategoryScreen> {
 
   // ---------- CONFIRM DELETE SERVICE ----------
   Future<void> _confirmDeleteService(int serviceId) async {
-    if (_selectedSalon == null) return;
+    final branchId = _selectedBranchId;
+    if (branchId == null) return;
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -887,9 +843,8 @@ class CategoryScreenState extends State<CategoryScreen> {
     if (!mounted || confirmed != true) return;
 
     _rememberScrollPosition();
-    final salonId = _selectedSalon!['branchId'] as int;
     try {
-      await context.read<CategoryCubit>().deleteService(salonId, serviceId);
+      await context.read<CategoryCubit>().deleteService(branchId, serviceId);
     } finally {
       _restoreScrollPosition();
     }
@@ -900,7 +855,8 @@ class CategoryScreenState extends State<CategoryScreen> {
     Map<String, dynamic>? category,
     List<dynamic> categories,
   ) async {
-    if (_selectedSalon == null || _isOpeningAddService) return;
+    final branchId = _selectedBranchId;
+    if (branchId == null || _isOpeningAddService) return;
 
     setState(() => _isOpeningAddService = true);
 
@@ -909,7 +865,7 @@ class CategoryScreenState extends State<CategoryScreen> {
         context,
         MaterialPageRoute(
           builder: (_) => AddServices(
-            branchId: _selectedSalon!['branchId'] as int,
+            branchId: branchId,
             selectedCategory: category,
             categories: categories,
           ),
@@ -931,10 +887,8 @@ class CategoryScreenState extends State<CategoryScreen> {
   }
 
   Future<void> _showPredefinedServicesModal() async {
-    if (_selectedSalon == null || _isOpeningPredefinedServices) return;
-    final branchId = _asInt(_selectedSalon?['branchId']) ??
-        _asInt(_selectedSalon?['salonId']);
-    if (branchId == null) return;
+    final branchId = _selectedBranchId;
+    if (branchId == null || _isOpeningPredefinedServices) return;
 
     setState(() => _isOpeningPredefinedServices = true);
 
@@ -1335,8 +1289,6 @@ class CategoryScreenState extends State<CategoryScreen> {
     if (_selectedSalon != null) {
       setState(() {
         _selectedSalon = null;
-        _expandedCategories.clear();
-        _expandedSubcategories.clear();
       });
       context.read<CategoryCubit>().resetCategories();
     }
@@ -1377,8 +1329,6 @@ class CategoryScreenState extends State<CategoryScreen> {
           'branchName': branch['name'],
           'addressSummary': _catalogBranchAddressSummary(branch['address']),
         };
-        _expandedCategories.clear();
-        _expandedSubcategories.clear();
       });
 
       context.read<SalonListCubit>().setSelectedSalon(_selectedSalon!);
@@ -1408,14 +1358,10 @@ class CategoryScreenState extends State<CategoryScreen> {
         'addressSummary':
             _catalogBranchAddressSummary(fallbackSalon['address']),
       };
-      _expandedCategories.clear();
-      _expandedSubcategories.clear();
     });
 
     context.read<SalonListCubit>().setSelectedSalon(_selectedSalon!);
-    final categoryCubit = context.read<CategoryCubit>();
-    categoryCubit.resetCategories();
-    categoryCubit.loadCategories(fallbackSalonId);
+    context.read<CategoryCubit>().resetCategories();
   }
 
 // ---------- UI ----------
@@ -1497,7 +1443,7 @@ class CategoryScreenState extends State<CategoryScreen> {
           ),
           _PredefinedServicesHintIcon(
             key: _hintIconKey,
-            enabled: _selectedSalon != null && !_isOpeningPredefinedServices,
+            enabled: _selectedBranchId != null && !_isOpeningPredefinedServices,
             isLoading: _isOpeningPredefinedServices,
             onPressed: _showPredefinedServicesModal,
           ),
@@ -1546,7 +1492,7 @@ class CategoryScreenState extends State<CategoryScreen> {
           ),
         ),
       ),
-      floatingActionButton: _selectedSalon == null
+      floatingActionButton: _selectedBranchId == null
           ? null
           : Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -1571,24 +1517,6 @@ class CategoryScreenState extends State<CategoryScreen> {
     List<Map<String, dynamic>> salons,
   ) {
     final visibleCategories = _visibleCategories(catState.categories);
-    final searchQuery = _catalogQuery.trim();
-    final searchCategoryExpanded = <int, bool>{};
-    final searchSubcategoryExpanded = <int, bool>{};
-    if (searchQuery.isNotEmpty) {
-      _seedSearchExpansionMaps(
-        visibleCategories,
-        searchCategoryExpanded,
-        searchSubcategoryExpanded,
-      );
-    }
-    final categoryExpanded = {
-      ..._expandedCategories,
-      ...searchCategoryExpanded,
-    };
-    final subcategoryExpanded = {
-      ..._expandedSubcategories,
-      ...searchSubcategoryExpanded,
-    };
     final isInitialLoading = catState.isLoading && catState.categories.isEmpty;
 
     return RefreshIndicator(
@@ -1607,7 +1535,7 @@ class CategoryScreenState extends State<CategoryScreen> {
           if (catState.categories.isNotEmpty) ...[
             const SizedBox(height: 22),
             _buildCategoryFilterChips(catState.categories),
-            const SizedBox(height: 26),
+            const SizedBox(height: 20),
           ] else
             const SizedBox(height: 22),
           if (_selectedSalon == null) ...[
@@ -1615,6 +1543,14 @@ class CategoryScreenState extends State<CategoryScreen> {
               icon: Icons.store_mall_directory_outlined,
               title: translateText('Choose a salon'),
               subtitle: translateText('Please select a salon first.'),
+            ),
+          ] else if (_selectedBranchId == null) ...[
+            _EmptyState(
+              icon: Icons.store_mall_directory_outlined,
+              title: translateText('No branches available'),
+              subtitle: translateText(
+                'Your account has no branch in this salon. Add a branch, or ask the salon owner to give you access.',
+              ),
             ),
           ] else ...[
             if (isInitialLoading)
@@ -1637,29 +1573,17 @@ class CategoryScreenState extends State<CategoryScreen> {
               if (visibleCategories.isNotEmpty)
                 _CategoryList(
                   categories: visibleCategories,
-                  allCategories: catState.categories,
+                  isSearching: _catalogQuery.trim().isNotEmpty,
                   onAddSubcategory: _openSubcategorySheet,
                   onEditSubcategory: _openSubcategorySheet,
-                  // onAddServices: _openAddService,
                   onEditCategory: _showAddCategorySheet,
                   onDeleteCategory: _confirmDeleteCategory,
                   onDeleteSubcategory: _confirmDeleteSubCategory,
                   onShowServiceDetails: _showServiceDetailsSheet,
                   onEditService: _showUpdateServiceSheet,
                   onDeleteService: _confirmDeleteService,
-                  categoryExpanded: categoryExpanded,
                   categoryKeys: _categoryItemKeys,
-                  selectedFilterCategoryId: _selectedFilterCategoryId,
-                  expanded: subcategoryExpanded,
                   subcategoryKeys: _subcategoryItemKeys,
-                  toggleCategoryExpanded: (id) => setState(() {
-                    _expandedCategories[id] =
-                        !(_expandedCategories[id] ?? false);
-                  }),
-                  toggleExpanded: (id) => setState(() {
-                    _expandedSubcategories[id] =
-                        !(_expandedSubcategories[id] ?? false);
-                  }),
                 ),
               if (visibleCategories.isEmpty)
                 _EmptyState(
@@ -1740,7 +1664,7 @@ class CategoryScreenState extends State<CategoryScreen> {
         SizedBox(
           height: 38,
           child: ElevatedButton.icon(
-            onPressed: _selectedSalon == null || _isOpeningAddService
+            onPressed: _selectedBranchId == null || _isOpeningAddService
                 ? null
                 : () => _openAddService(
                       null,
@@ -1838,107 +1762,18 @@ class CategoryScreenState extends State<CategoryScreen> {
     );
   }
 
-  // Widget _buildCategoryFilterChips(List<dynamic> categories) {
-  //   final categoryItems = _sortedCatalogItems(
-  //     categories.whereType<Map>().map(
-  //           (entry) => Map<String, dynamic>.from(entry),
-  //         ),
-  //   );
-  //   if (categoryItems.isEmpty) return const SizedBox.shrink();
+  int? _activeCategoryId(List<dynamic> categories) {
+    final ids = _sortedCatalogItems(
+      categories.whereType<Map>().map(
+            (entry) => Map<String, dynamic>.from(entry),
+          ),
+    ).map((category) => _asInt(category['id'])).toList();
+    if (ids.isEmpty || ids.contains(_selectedFilterCategoryId)) {
+      return _selectedFilterCategoryId;
+    }
+    return ids.first;
+  }
 
-  //   return SizedBox(
-  //     height: 34,
-  //     child: SingleChildScrollView(
-  //       scrollDirection: Axis.horizontal,
-  //       child: Container(
-  //         padding: const EdgeInsets.all(3),
-  //         decoration: BoxDecoration(
-  //           color: const Color(0xFFEDEBE9),
-  //           borderRadius: BorderRadius.circular(8),
-  //         ),
-  //         child: Row(
-  //           children: List.generate(categoryItems.length + 1, (index) {
-  //             final bool isAll = index == 0;
-  //             final category = isAll ? null : categoryItems[index - 1];
-  //             final int? categoryId = isAll ? null : _asInt(category?['id']);
-  //             final bool selected = isAll
-  //                 ? _selectedFilterCategoryId == null
-  //                 : _selectedFilterCategoryId == categoryId;
-  //             final label = isAll
-  //                 ? translateText('All Services')
-  //                 : (category?['displayName'] ??
-  //                         category?['name'] ??
-  //                         'Category')
-  //                     .toString();
-
-  //             return Padding(
-  //               padding: EdgeInsets.only(
-  //                 left: index == 0 ? 0 : 2,
-  //                 right: index == categoryItems.length ? 0 : 2,
-  //               ),
-  //               child: Material(
-  //                 key: !isAll && categoryId != null
-  //                     ? _filterChipKeys.putIfAbsent(
-  //                         categoryId,
-  //                         () => GlobalKey(),
-  //                       )
-  //                     : null,
-  //                 color: Colors.transparent,
-  //                 child: InkWell(
-  //                   borderRadius: BorderRadius.circular(6),
-  //                   onTap: () {
-  //                     setState(() => _selectedFilterCategoryId = categoryId);
-  //                     if (categoryId != null) {
-  //                       _ensureFilterChipVisible(categoryId);
-  //                     }
-  //                   },
-  //                   splashColor: Colors.transparent,
-  //                   highlightColor: Colors.transparent,
-  //                   child: AnimatedContainer(
-  //                     duration: const Duration(milliseconds: 180),
-  //                     constraints: const BoxConstraints(minWidth: 92),
-  //                     padding: const EdgeInsets.symmetric(horizontal: 14),
-  //                     alignment: Alignment.center,
-  //                     decoration: BoxDecoration(
-  //                       color: selected ? _catalogGold : Colors.transparent,
-  //                       borderRadius: BorderRadius.circular(6),
-  //                       border: selected
-  //                           ? Border.all(color: _catalogGold, width: 1)
-  //                           : null,
-  //                       boxShadow: selected
-  //                           ? const [
-  //                               BoxShadow(
-  //                                 color: Color(0x248B6500),
-  //                                 blurRadius: 8,
-  //                                 offset: Offset(0, 3),
-  //                               ),
-  //                             ]
-  //                           : const [],
-  //                     ),
-  //                     child: Text(
-  //                       label,
-  //                       maxLines: 1,
-  //                       overflow: TextOverflow.ellipsis,
-  //                       style: const TextStyle(
-  //                         fontFamily: 'Manrope',
-  //                         fontFamilyFallback: ['Inter', 'sans-serif'],
-  //                         fontSize: 11,
-  //                         fontWeight: FontWeight.w800,
-  //                         letterSpacing: 0.2,
-  //                       ).copyWith(
-  //                         color: selected ? Colors.white : _catalogMuted,
-  //                       ),
-  //                     ),
-  //                   ),
-  //                 ),
-  //               ),
-  //             );
-  //           }),
-  //         ),
-  //       ),
-  //     ),
-  //   );
-  // }
   Widget _buildCategoryFilterChips(List<dynamic> categories) {
     final categoryItems = _sortedCatalogItems(
       categories.whereType<Map>().map(
@@ -1948,84 +1783,74 @@ class CategoryScreenState extends State<CategoryScreen> {
 
     if (categoryItems.isEmpty) return const SizedBox.shrink();
 
-    return SizedBox(
-      height: 38,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          children: List.generate(categoryItems.length + 1, (index) {
-            final bool isAll = index == 0;
-            final category = isAll ? null : categoryItems[index - 1];
-            final int? categoryId = isAll ? null : _asInt(category?['id']);
+    // Search looks through every category, so none is highlighted meanwhile.
+    final activeCategoryId =
+        _catalogQuery.trim().isEmpty ? _activeCategoryId(categories) : null;
 
-            final bool selected = isAll
-                ? _selectedFilterCategoryId == null
-                : _selectedFilterCategoryId == categoryId;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: List.generate(categoryItems.length, (index) {
+          final category = categoryItems[index];
+          final int? categoryId = _asInt(category['id']);
+          final bool selected =
+              categoryId != null && categoryId == activeCategoryId;
+          final label =
+              (category['displayName'] ?? category['name'] ?? 'Category')
+                  .toString();
 
-            final label = isAll
-                ? translateText('All Services')
-                : (category?['displayName'] ?? category?['name'] ?? 'Category')
-                    .toString();
-
-            return Padding(
-              padding: EdgeInsets.only(
-                right: index == categoryItems.length ? 0 : 10,
-              ),
-              child: Material(
-                key: !isAll && categoryId != null
-                    ? _filterChipKeys.putIfAbsent(
-                        categoryId,
-                        () => GlobalKey(),
-                      )
-                    : null,
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(18),
-                  onTap: () {
-                    setState(() => _selectedFilterCategoryId = categoryId);
-                    if (categoryId != null) {
-                      _ensureFilterChipVisible(categoryId);
-                    }
-                  },
-                  splashColor: Colors.transparent,
-                  highlightColor: Colors.transparent,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    height: 32,
-                    constraints: const BoxConstraints(minWidth: 84),
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: selected ? _catalogGold : const Color(0xFFE9E0DE),
-                      borderRadius: BorderRadius.circular(18),
-                      boxShadow: selected
-                          ? const [
-                              BoxShadow(
-                                color: Color(0x248B6500),
-                                blurRadius: 8,
-                                offset: Offset(0, 3),
-                              ),
-                            ]
-                          : const [],
+          return Padding(
+            padding: EdgeInsets.only(
+              right: index == categoryItems.length - 1 ? 0 : 10,
+            ),
+            child: Material(
+              key: categoryId != null
+                  ? _filterChipKeys.putIfAbsent(categoryId, () => GlobalKey())
+                  : null,
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: categoryId == null
+                    ? null
+                    : () {
+                        _dismissCatalogKeyboard();
+                        _selectCategory(categoryId);
+                      },
+                splashColor: Colors.transparent,
+                highlightColor: Colors.transparent,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  constraints: const BoxConstraints(minHeight: 46),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected ? const Color(0xFFEFE8DA) : Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color:
+                          selected ? const Color(0xFFC9AE72) : _catalogBorder,
                     ),
+                  ),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
                     child: Text(
                       label,
                       maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontFamily: 'Manrope',
-                        fontFamilyFallback: const ['Inter', 'sans-serif'],
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: selected ? Colors.white : _catalogMuted,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: selected ? _catalogGold : _catalogMuted,
                       ),
                     ),
                   ),
                 ),
               ),
-            );
-          }),
-        ),
+            ),
+          );
+        }),
       ),
     );
   }
@@ -2123,20 +1948,15 @@ class CategoryScreenState extends State<CategoryScreen> {
   Future<void> _selectSalonBranch(Map<String, dynamic> selection) async {
     _dismissCatalogKeyboard();
 
-    final branchId =
-        _asInt(selection['branchId']) ?? _asInt(selection['salonId']);
-    if (branchId == null) return;
-
     if (!mounted) return;
+    final branchId = _asInt(selection['branchId']);
     _syncingBookingsSelection = true;
     setState(() {
       _selectedSalon = selection;
-      _expandedCategories.clear();
-      _expandedSubcategories.clear();
       _selectedFilterCategoryId = null;
     });
     try {
-      if (_asInt(selection['branchId']) != null) {
+      if (branchId != null) {
         await StylistBranchSelectionStore.save(
           salonId: _asInt(selection['salonId']) ?? branchId,
           branchId: branchId,
@@ -2148,7 +1968,7 @@ class CategoryScreenState extends State<CategoryScreen> {
       context.read<SalonListCubit>().setSelectedSalon(selection);
       final categoryCubit = context.read<CategoryCubit>();
       categoryCubit.resetCategories();
-      await categoryCubit.loadCategories(branchId);
+      if (branchId != null) await categoryCubit.loadCategories(branchId);
     } finally {
       _syncingBookingsSelection = false;
     }
@@ -2172,14 +1992,16 @@ class CategoryScreenState extends State<CategoryScreen> {
 
   List<Map<String, dynamic>> _visibleCategories(List<dynamic> categories) {
     final query = _catalogQuery.trim().toLowerCase();
+    // Without a search only the selected category shows; a search covers all.
+    final activeCategoryId =
+        query.isEmpty ? _activeCategoryId(categories) : null;
     final visibleCategories = <Map<String, dynamic>>[];
 
     for (final rawCategory in categories) {
       if (rawCategory is! Map) continue;
       final category = Map<String, dynamic>.from(rawCategory);
       final categoryId = _asInt(category['id']);
-      if (_selectedFilterCategoryId != null &&
-          categoryId != _selectedFilterCategoryId) {
+      if (activeCategoryId != null && categoryId != activeCategoryId) {
         continue;
       }
 
@@ -2248,29 +2070,6 @@ class CategoryScreenState extends State<CategoryScreen> {
     return visibleCategories;
   }
 
-  void _seedSearchExpansionMaps(
-    List<Map<String, dynamic>> categories,
-    Map<int, bool> categoryExpanded,
-    Map<int, bool> subcategoryExpanded,
-  ) {
-    for (final category in categories) {
-      final categoryId = _asInt(category['id']);
-      if (categoryId != null) {
-        categoryExpanded[categoryId] = true;
-      }
-
-      final subCategories = category['subCategories'];
-      if (subCategories is! List) continue;
-      for (final rawSubCategory in subCategories) {
-        if (rawSubCategory is! Map) continue;
-        final subCategoryId = _asInt(rawSubCategory['id']);
-        if (subCategoryId != null) {
-          subcategoryExpanded[subCategoryId] = true;
-        }
-      }
-    }
-  }
-
   // Future<void> _refreshData() async {
   //   if (_selectedSalon != null) {
   //     final int? loadId = _asInt(_selectedSalon?['branchId']) ??
@@ -2287,29 +2086,23 @@ class CategoryScreenState extends State<CategoryScreen> {
   //   }
   // }
   Future<void> _refreshData() async {
-    if (_selectedSalon != null) {
-      final int? loadId = _asInt(_selectedSalon?['branchId']) ??
-          _asInt(_selectedSalon?['salonId']);
+    final branchId = _selectedBranchId;
+    if (branchId != null) {
+      final categoryCubit = context.read<CategoryCubit>();
 
-      if (loadId != null) {
-        final categoryCubit = context.read<CategoryCubit>();
-
-        // Fetch fresh active catalog from backend. Do NOT call
-        // resetCategories() first: that sets categories to [] as well as
-        // status, which makes `isInitialLoading` (isLoading &&
-        // categories.isEmpty) true again and tears down the already-visible
-        // category list mid pull-to-refresh, replacing it with the
-        // initial-load placeholder. Instead call loadCategories with its
-        // default (non-silent) status update: that flips `isLoading` to
-        // true (without touching `categories`), which drives the big
-        // AppLoader.page() overlay in `_buildLoaderOverlay()` on top of the
-        // still-visible list for the refresh's full duration, and then
-        // fully replaces `categories` with the fresh server response on
-        // success (leaving the old list intact on failure).
-        await categoryCubit.loadCategories(loadId);
-      } else {
-        await context.read<SalonListCubit>().loadSalons();
-      }
+      // Fetch fresh active catalog from backend. Do NOT call
+      // resetCategories() first: that sets categories to [] as well as
+      // status, which makes `isInitialLoading` (isLoading &&
+      // categories.isEmpty) true again and tears down the already-visible
+      // category list mid pull-to-refresh, replacing it with the
+      // initial-load placeholder. Instead call loadCategories with its
+      // default (non-silent) status update: that flips `isLoading` to
+      // true (without touching `categories`), which drives the big
+      // AppLoader.page() overlay in `_buildLoaderOverlay()` on top of the
+      // still-visible list for the refresh's full duration, and then
+      // fully replaces `categories` with the fresh server response on
+      // success (leaving the old list intact on failure).
+      await categoryCubit.loadCategories(branchId);
     } else {
       await context.read<SalonListCubit>().loadSalons();
     }
@@ -2840,7 +2633,12 @@ class _NoDataPill extends StatelessWidget {
         children: [
           Icon(Icons.info_outline, size: 18, color: Colors.grey.shade600),
           SizedBox(width: 8),
-          Text(message, style: TextStyle(color: Colors.grey.shade600)),
+          Flexible(
+            child: Text(
+              message,
+              style: TextStyle(color: Colors.grey.shade600),
+            ),
+          ),
         ],
       ),
     );
@@ -2952,33 +2750,24 @@ Color _darken(Color color, double amount) {
 class _CategoryList extends StatelessWidget {
   const _CategoryList({
     required this.categories,
-    required this.allCategories,
+    required this.isSearching,
     required this.onAddSubcategory,
     required this.onEditSubcategory,
-    // required this.onAddServices,
     required this.onEditCategory,
     required this.onDeleteCategory,
     required this.onDeleteSubcategory,
     required this.onShowServiceDetails,
     required this.onEditService,
     required this.onDeleteService,
-    required this.categoryExpanded,
     required this.categoryKeys,
-    required this.selectedFilterCategoryId,
-    required this.expanded,
     required this.subcategoryKeys,
-    required this.toggleCategoryExpanded,
-    required this.toggleExpanded,
   });
 
   final List<dynamic> categories;
-  final List<dynamic> allCategories;
+  final bool isSearching;
 
   final SubcategoryOp onAddSubcategory;
   final SubcategoryOp onEditSubcategory;
-
-  // final void Function(Map<String, dynamic> category, List<dynamic> categories)
-  //     onAddServices;
 
   final Future<void> Function({Map<String, dynamic>? category}) onEditCategory;
 
@@ -2989,13 +2778,8 @@ class _CategoryList extends StatelessWidget {
   final Future<void> Function(Map<String, dynamic>) onEditService;
   final Future<void> Function(int serviceId) onDeleteService;
 
-  final Map<int, bool> categoryExpanded;
   final Map<int, GlobalKey> categoryKeys;
-  final int? selectedFilterCategoryId;
-  final Map<int, bool> expanded;
   final Map<int, GlobalKey> subcategoryKeys;
-  final void Function(int id) toggleCategoryExpanded;
-  final void Function(int id) toggleExpanded;
 
   @override
   Widget build(BuildContext context) {
@@ -3003,7 +2787,6 @@ class _CategoryList extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final theme = Theme.of(context);
     final sortedCategories = _sortedCatalogItems(
       categories
           .whereType<Map>()
@@ -3017,7 +2800,7 @@ class _CategoryList extends StatelessWidget {
       itemCount: sortedCategories.length,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      separatorBuilder: (_, __) => SizedBox(height: 18),
+      separatorBuilder: (_, __) => const SizedBox(height: 28),
       itemBuilder: (context, index) {
         final category = sortedCategories[index];
         final List<Map<String, dynamic>> rawSubCategories = _sortedCatalogItems(
@@ -3060,269 +2843,167 @@ class _CategoryList extends StatelessWidget {
           }),
         );
         final int categoryId = _serviceInt(category['id']) ?? index;
-        final bool isCategoryExpanded = categoryExpanded[categoryId] ?? false;
-        final bool isSelectedFilter = selectedFilterCategoryId == categoryId;
         final serviceCount = _serviceCountForCategory(category);
+        final categoryName =
+            (category['displayName'] ?? category['name'] ?? 'Category')
+                .toString();
 
-        final categoryKey =
-            categoryKeys.putIfAbsent(categoryId, () => GlobalKey());
-
-        return Container(
-          key: categoryKey,
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: isSelectedFilter ? _catalogGold : _catalogBorder,
-              width: isSelectedFilter ? 1.4 : 1,
-            ),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x08000000),
-                blurRadius: 14,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-                decoration: BoxDecoration(
-                  color: isSelectedFilter
-                      ? const Color(0xFFFFF8E8)
-                      : const Color(0xFFFBFAF8),
-                  borderRadius: BorderRadius.vertical(
-                    top: const Radius.circular(14),
-                    bottom: Radius.circular(isCategoryExpanded ? 0 : 14),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: () => toggleCategoryExpanded(categoryId),
-                        borderRadius: BorderRadius.circular(12),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 42,
-                              height: 42,
-                              decoration: BoxDecoration(
-                                color: _catalogGoldLight,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                _catalogIconForCategory(category),
-                                color: _catalogGold,
-                                size: 23,
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    category['displayName'] as String? ??
-                                        'Category',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style:
-                                        theme.textTheme.titleMedium?.copyWith(
-                                      fontWeight: FontWeight.w800,
-                                      color: _catalogGold,
-                                      fontSize: 18,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '$serviceCount ${_serviceAvailabilityLabel(serviceCount)}',
-                                    style: const TextStyle(
-                                      color: _catalogMuted,
-                                      fontSize: 9,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 1.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    _IconButton(
-                      icon: Icons.edit_outlined,
-                      color: _catalogGold,
-                      tooltip: 'Edit category',
-                      onTap: () => onEditCategory(category: category),
-                    ),
-                    const SizedBox(width: 6),
-                    _IconButton(
-                      icon: Icons.delete_outline_rounded,
-                      color: _catalogGold,
-                      tooltip: 'Delete category',
-                      onTap: () => onDeleteCategory(category),
-                    ),
-                    const SizedBox(width: 6),
-                    InkWell(
-                      onTap: () => toggleCategoryExpanded(categoryId),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 34,
-                        height: 34,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: _catalogBorder),
-                        ),
-                        child: Icon(
-                          isCategoryExpanded
-                              ? Icons.keyboard_arrow_up_rounded
-                              : Icons.keyboard_arrow_down_rounded,
-                          color: _catalogGold,
-                          size: 20,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (isCategoryExpanded && categoryServices.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 18, 20, 6),
+        return Column(
+          key: categoryKeys.putIfAbsent(categoryId, () => GlobalKey()),
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        translateText('Services'),
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: Colors.black87,
+                        categoryName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _catalogGold,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      ...categoryServices.map((service) => _ServiceCard(
-                            service: service,
-                            parentCategoryName:
-                                (category['displayName'] ?? category['name'])
-                                    ?.toString(),
-                            onShowServiceDetails: onShowServiceDetails,
-                            onEditService: onEditService,
-                            onDeleteService: onDeleteService,
-                          )),
-                    ],
-                  ),
-                ),
-              if (isCategoryExpanded && categoryServices.isNotEmpty)
-                const SizedBox(height: 10),
-              if (isCategoryExpanded && subCategories.isEmpty)
-                Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                  child: _NoDataPill(message: 'No subcategories added yet'),
-                )
-              else if (isCategoryExpanded)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
-                  child: Column(
-                    children: subCategories.map((sub) {
-                      final int subId = sub['id'] as int;
-                      return _SubcategoryTile(
-                        key: subcategoryKeys.putIfAbsent(
-                          subId,
-                          () => GlobalKey(),
-                        ),
-                        categoryId: categoryId,
-                        subCategory: sub,
-                        isExpanded: expanded[subId] ?? false,
-                        toggle: () => toggleExpanded(subId),
-                        onEditSubcategory: onEditSubcategory,
-                        onDeleteSubcategory: onDeleteSubcategory,
-                        onShowServiceDetails: onShowServiceDetails,
-                        onEditService: onEditService,
-                        onDeleteService: onDeleteService,
-                        parentCategoryName:
-                            (category['displayName'] ?? category['name'])
-                                ?.toString(),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              if (isCategoryExpanded) ...[
-                const SizedBox(height: 18),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      SizedBox(
-                        height: 38,
-                        child: ElevatedButton.icon(
-                          onPressed: () =>
-                              onAddSubcategory(categoryId: categoryId),
-                          icon: const Icon(
-                            Icons.folder_open_rounded,
-                            size: 16,
-                          ),
-                          label: Text(
-                            translateText('Add Subcategory'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            minimumSize: Size.zero,
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            backgroundColor: _catalogGold,
-                            foregroundColor: Colors.white,
-                            elevation: 0,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(9),
-                            ),
-                            padding: const EdgeInsets.symmetric(horizontal: 18),
-                          ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$serviceCount ${_serviceAvailabilityLabel(serviceCount)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: _catalogMuted,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2,
                         ),
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 18),
+                const SizedBox(width: 8),
+                _IconButton(
+                  icon: Icons.edit_outlined,
+                  color: _catalogGold,
+                  tooltip: 'Edit category',
+                  onTap: () => onEditCategory(category: category),
+                ),
+                const SizedBox(width: 6),
+                _IconButton(
+                  icon: Icons.delete_outline_rounded,
+                  color: _catalogGold,
+                  tooltip: 'Delete category',
+                  onTap: () => onDeleteCategory(category),
+                ),
               ],
+            ),
+            if (categoryServices.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              _SectionTitle(translateText('Services')),
+              const SizedBox(height: 12),
+              for (final service in categoryServices)
+                _ServiceCard(
+                  service: service,
+                  parentCategoryName: categoryName,
+                  onShowServiceDetails: onShowServiceDetails,
+                  onEditService: onEditService,
+                  onDeleteService: onDeleteService,
+                ),
             ],
-          ),
+            if (subCategories.isEmpty && categoryServices.isEmpty) ...[
+              const SizedBox(height: 16),
+              _NoDataPill(message: translateText('No subcategories added yet')),
+            ],
+            for (final sub in subCategories)
+              _SubcategorySection(
+                key: subcategoryKeys.putIfAbsent(
+                  sub['id'] as int,
+                  () => GlobalKey(),
+                ),
+                categoryId: categoryId,
+                subCategory: sub,
+                onEditSubcategory: onEditSubcategory,
+                onDeleteSubcategory: onDeleteSubcategory,
+                onShowServiceDetails: onShowServiceDetails,
+                onEditService: onEditService,
+                onDeleteService: onDeleteService,
+                parentCategoryName: categoryName,
+              ),
+            if (!isSearching) ...[
+              const SizedBox(height: 16),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: ElevatedButton.icon(
+                  onPressed: () => onAddSubcategory(categoryId: categoryId),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: Text(
+                    translateText('Add Subcategory'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 40),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: _catalogGold,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                  ),
+                ),
+              ),
+            ],
+          ],
         );
       },
     );
   }
 }
 
-class _SubcategoryTile extends StatelessWidget {
-  const _SubcategoryTile({
+class _SectionTitle extends StatelessWidget {
+  const _SectionTitle(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      title,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: _catalogInk,
+        fontSize: 16,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+  }
+}
+
+/// A subcategory name with all of its services listed below it.
+class _SubcategorySection extends StatelessWidget {
+  const _SubcategorySection({
     super.key,
     required this.categoryId,
     required this.subCategory,
-    required this.isExpanded,
-    required this.toggle,
     required this.onEditSubcategory,
     required this.onDeleteSubcategory,
     required this.onShowServiceDetails,
     required this.onEditService,
     required this.onDeleteService,
-    this.parentCategoryName,
+    required this.parentCategoryName,
   });
 
   final int categoryId;
   final Map<String, dynamic> subCategory;
-  final bool isExpanded;
-  final VoidCallback toggle;
 
   final SubcategoryOp onEditSubcategory;
   final Future<void> Function(Map<String, dynamic>) onDeleteSubcategory;
@@ -3330,133 +3011,57 @@ class _SubcategoryTile extends StatelessWidget {
   final Future<void> Function(Map<String, dynamic>) onShowServiceDetails;
   final Future<void> Function(Map<String, dynamic>) onEditService;
   final Future<void> Function(int) onDeleteService;
-  final String? parentCategoryName;
+  final String parentCategoryName;
 
   @override
   Widget build(BuildContext context) {
-    final List<Map<String, dynamic>> services = _sortedCatalogItems(
-      (subCategory['services'] as List? ?? const [])
-          .whereType<Map>()
-          .map(
-            (e) => Map<String, dynamic>.from(e),
-          )
-          .where(_isCatalogItemActive),
-    );
-    final theme = Theme.of(context);
+    // Already filtered and sorted by _CategoryList.
+    final services = subCategory['services'] as List<Map<String, dynamic>>;
+    final name =
+        (subCategory['displayName'] ?? subCategory['name'] ?? 'Subcategory')
+            .toString();
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: const BoxDecoration(color: Colors.white),
-      child: Theme(
-        data: theme.copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          key: ValueKey('sub-${subCategory['id']}-$isExpanded'),
-          tilePadding: EdgeInsets.zero,
-          childrenPadding: const EdgeInsets.fromLTRB(0, 8, 0, 6),
-          initiallyExpanded: isExpanded,
-          onExpansionChanged: (value) {
-            if (value != isExpanded) {
-              toggle();
-            }
-          },
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.only(top: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  const Icon(
-                    Icons.folder_open_outlined,
-                    color: _catalogGold,
-                    size: 17,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      subCategory['displayName'] as String? ?? 'Subcategory',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                        color: _catalogInk,
-                        fontSize: 14,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (services.isNotEmpty) ...[
-                const SizedBox(height: 5),
-                Padding(
-                  padding: const EdgeInsets.only(left: 25),
-                  child: Text(
-                    '${services.length} ${translateText(services.length == 1 ? 'SERVICE' : 'SERVICES')}',
-                    style: const TextStyle(
-                      color: _catalogGold,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.1,
-                    ),
-                  ),
+              Expanded(child: _SectionTitle(name)),
+              const SizedBox(width: 8),
+              _IconButton(
+                icon: Icons.edit_outlined,
+                color: _catalogGold,
+                tooltip: 'Edit subcategory',
+                onTap: () => onEditSubcategory(
+                  subCategory: subCategory,
+                  categoryId: categoryId,
                 ),
-              ],
+              ),
+              const SizedBox(width: 6),
+              _IconButton(
+                icon: Icons.delete_outline_rounded,
+                color: _catalogGold,
+                tooltip: 'Delete subcategory',
+                onTap: () => onDeleteSubcategory(subCategory),
+              ),
             ],
           ),
-          trailing: SizedBox(
-            width: 104,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                _IconButton(
-                  icon: Icons.edit_outlined,
-                  color: _catalogGold,
-                  tooltip: 'Edit subcategory',
-                  onTap: () => onEditSubcategory(
-                    subCategory: subCategory,
-                    categoryId: categoryId,
-                  ),
-                ),
-                SizedBox(width: 4),
-                _IconButton(
-                  icon: Icons.delete_outline_rounded,
-                  color: _catalogGold,
-                  tooltip: 'Delete subcategory',
-                  onTap: () => onDeleteSubcategory(subCategory),
-                ),
-                const SizedBox(width: 4),
-                Icon(
-                  isExpanded
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.keyboard_arrow_down_rounded,
-                  color: _catalogGold,
-                  size: 20,
-                ),
-              ],
-            ),
-          ),
-          children: [
-            if (services.isEmpty)
-              Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: _NoDataPill(
-                    message: translateText('No services added yet')),
-              )
-            else
-              Column(
-                children: services
-                    .map((service) => _ServiceCard(
-                          service: service,
-                          parentCategoryName: parentCategoryName,
-                          parentSubcategoryName: (subCategory['displayName'] ??
-                                  subCategory['name'])
-                              ?.toString(),
-                          onShowServiceDetails: onShowServiceDetails,
-                          onEditService: onEditService,
-                          onDeleteService: onDeleteService,
-                        ))
-                    .toList(),
+          const SizedBox(height: 12),
+          if (services.isEmpty)
+            _NoDataPill(message: translateText('No services added yet'))
+          else
+            for (final service in services)
+              _ServiceCard(
+                service: service,
+                parentCategoryName: parentCategoryName,
+                parentSubcategoryName: name,
+                onShowServiceDetails: onShowServiceDetails,
+                onEditService: onEditService,
+                onDeleteService: onDeleteService,
               ),
-          ],
-        ),
+        ],
       ),
     );
   }
@@ -3496,10 +3101,10 @@ class _ServiceCard extends StatelessWidget {
         ? formatMinorAmount(price, trimZeroDecimals: true)
         : translateText('No price');
     final String durationLabel = duration != null
-        ? '$duration ${translateText('min')}'
+        ? '$duration ${translateText(duration == 1 ? 'min' : 'mins')}'
         : translateText('No duration');
-    final String serviceMeta = [
-      durationLabel,
+    final String extraInfo = [
+      if (showCommissionTag) commissionTagLabel,
       if (waitLabel.isNotEmpty) waitLabel,
       if (description.isNotEmpty) description,
     ].join(' • ');
@@ -3514,10 +3119,10 @@ class _ServiceCard extends StatelessWidget {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+      padding: const EdgeInsets.fromLTRB(16, 16, 10, 16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(color: _catalogBorder),
         boxShadow: const [
           BoxShadow(
@@ -3527,94 +3132,69 @@ class _ServiceCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Column(
+      child: Row(
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 16),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: _catalogInk,
-                          fontSize: 14,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        serviceMeta,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: _catalogMuted,
-                          fontSize: 11,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                    ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: _catalogGold,
+                    fontSize: 15,
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _PlainIconButton(
-                        icon: Icons.visibility_outlined,
-                        tooltip: 'View service details',
-                        onTap: () => onShowServiceDetails(detailsService),
-                      ),
-                      const SizedBox(width: 8),
-                      _PlainIconButton(
-                        icon: Icons.edit_outlined,
-                        tooltip: 'Edit service',
-                        onTap: () => onEditService(service),
-                      ),
-                      const SizedBox(width: 8),
-                      _PlainIconButton(
-                        icon: Icons.delete_outline_rounded,
-                        tooltip: 'Delete service',
-                        onTap: () => onDeleteService(service['id'] as int),
-                      ),
-                    ],
+                const SizedBox(height: 8),
+                Text(
+                  '${translateText('Price')}: $priceLabel',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: _catalogGold,
+                    fontSize: 14,
                   ),
-                  const SizedBox(height: 18),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  '${translateText('Duration')}: $durationLabel',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: _catalogMuted,
+                    fontSize: 13,
+                  ),
+                ),
+                if (extraInfo.isNotEmpty) ...[
+                  const SizedBox(height: 6),
                   Text(
-                    priceLabel,
-                    textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      color: _catalogGold,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
+                    extraInfo,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: _catalogMuted,
+                      fontSize: 11,
                     ),
                   ),
-                  if (showCommissionTag) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      commissionTagLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: _catalogGold,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
                 ],
-              ),
-            ],
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          _PlainIconButton(
+            icon: Icons.visibility_outlined,
+            tooltip: 'View service details',
+            onTap: () => onShowServiceDetails(detailsService),
+          ),
+          _PlainIconButton(
+            icon: Icons.edit_outlined,
+            tooltip: 'Edit service',
+            onTap: () => onEditService(service),
+          ),
+          _PlainIconButton(
+            icon: Icons.delete_outline_rounded,
+            tooltip: 'Delete service',
+            onTap: () => onDeleteService(service['id'] as int),
           ),
         ],
       ),
@@ -3641,11 +3221,11 @@ class _PlainIconButton extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
         child: Padding(
-          padding: const EdgeInsets.all(2),
+          padding: const EdgeInsets.all(8),
           child: Icon(
             icon,
             color: _catalogInk,
-            size: 16,
+            size: 18,
           ),
         ),
       ),

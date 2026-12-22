@@ -149,12 +149,15 @@ DateTime? _parseAppointmentDate(String raw) {
 
 @pragma('vm:entry-point')
 Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
-  await Firebase.initializeApp();
+  await _guardPush('background Firebase init', () async {
+    await Firebase.initializeApp();
+  });
   print('Background push message: ${message.messageId}');
   print(
       'Background push notification: title=${message.notification?.title}, body=${message.notification?.body}');
   print('Background push data: ${message.data}');
-  await NotificationStore.saveRemoteMessage(message);
+  await _guardPush(
+      'save message', () => NotificationStore.saveRemoteMessage(message));
 
   // A payload with a top-level `notification` block is auto-displayed by
   // the OS even while backgrounded/terminated — no app code involved. This
@@ -164,7 +167,8 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   // foreground path (onMessage) was building and showing one explicitly.
   // This mirrors that here for the background/terminated case.
   if (message.notification == null) {
-    await _showBackgroundNotification(message);
+    await _guardPush('show background notification',
+        () => _showBackgroundNotification(message));
   }
 }
 
@@ -204,6 +208,19 @@ Future<void> _showBackgroundNotification(RemoteMessage message) async {
   );
 }
 
+// Push is best-effort: a failure or hang in Firebase, APNs, Play Services or
+// local storage must never crash the app or block startup or login. Every step
+// below runs through this.
+const _pushStepTimeout = Duration(seconds: 10);
+
+Future<void> _guardPush(String step, Future<void> Function() action) async {
+  try {
+    await action();
+  } catch (error) {
+    debugPrint('[PushNotif] $step failed: $error');
+  }
+}
+
 class PushNotificationService {
   PushNotificationService._();
 
@@ -241,15 +258,35 @@ class PushNotificationService {
     if (_initialised) return;
     _initialised = true;
 
-    FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    // Must come first: on iOS the tap that launched the app is delivered here
+    // (not by getInitialMessage) as soon as the messaging channel is used, and
+    // it is lost if nothing is listening yet.
+    FirebaseMessaging.onMessageOpenedApp.listen((message) async {
+      print('Push notification opened: ${message.messageId}');
+      print('Opened push data: ${message.data}');
+      await _guardPush(
+          'save message', () => NotificationStore.saveRemoteMessage(message));
+      _emitBookingEvent(message, wasTapped: true);
+    });
 
-    await _initialiseLocalNotifications();
+    await _guardPush('background handler setup', () async {
+      FirebaseMessaging.onBackgroundMessage(firebaseMessagingBackgroundHandler);
+    });
 
-    await FirebaseMessaging.instance
-        .setForegroundNotificationPresentationOptions(
-      alert: true,
-      badge: true,
-      sound: true,
+    await _guardPush(
+      'local notifications setup',
+      () => _initialiseLocalNotifications().timeout(_pushStepTimeout),
+    );
+
+    await _guardPush(
+      'foreground presentation setup',
+      () => _messaging
+          .setForegroundNotificationPresentationOptions(
+            alert: true,
+            badge: true,
+            sound: true,
+          )
+          .timeout(_pushStepTimeout),
     );
 
     // Deliberately not requesting the OS notification permission (or
@@ -262,7 +299,9 @@ class PushNotificationService {
 
     _messaging.onTokenRefresh.listen((newToken) async {
       print('FCM token refreshed: $newToken');
-      await _persistToken(newToken);
+      await _guardPush('token refresh', () => _persistToken(newToken));
+    }, onError: (Object error) {
+      debugPrint('[PushNotif] token refresh stream error: $error');
     });
 
     FirebaseMessaging.onMessage.listen((message) async {
@@ -270,25 +309,24 @@ class PushNotificationService {
       print(
           'Foreground push notification: title=${message.notification?.title}, body=${message.notification?.body}');
       print('Foreground push data: ${message.data}');
-      await NotificationStore.saveRemoteMessage(message);
+      // Guarded separately so a storage failure still shows the notification.
+      await _guardPush(
+          'save message', () => NotificationStore.saveRemoteMessage(message));
       _emitBookingEvent(message, wasTapped: false);
-      await _showForegroundNotification(message);
+      await _guardPush('show foreground notification',
+          () => _showForegroundNotification(message));
     });
 
-    FirebaseMessaging.onMessageOpenedApp.listen((message) async {
-      print('Push notification opened: ${message.messageId}');
-      print('Opened push data: ${message.data}');
-      await NotificationStore.saveRemoteMessage(message);
-      _emitBookingEvent(message, wasTapped: true);
-    });
-
-    final initialMessage = await _messaging.getInitialMessage();
-    if (initialMessage != null) {
+    await _guardPush('initial message', () async {
+      final initialMessage =
+          await _messaging.getInitialMessage().timeout(_pushStepTimeout);
+      if (initialMessage == null) return;
       print('Initial push message: ${initialMessage.messageId}');
       print('Initial push data: ${initialMessage.data}');
-      await NotificationStore.saveRemoteMessage(initialMessage);
+      await _guardPush('save message',
+          () => NotificationStore.saveRemoteMessage(initialMessage));
       _emitBookingEvent(initialMessage, wasTapped: true);
-    }
+    });
   }
 
   // Shows the OS notification-permission prompt and registers the FCM
@@ -336,18 +374,20 @@ class PushNotificationService {
   }
 
   Future<bool> _attemptRegisterToken() async {
-    await _requestPermissions();
-
-    final hasApnsToken = await _waitForApnsToken();
-    if (!hasApnsToken) {
-      print(
-          '[PushNotif] APNS token not available; skipping FCM token registration for now.');
-      return false;
-    }
+    // No timeout here: this waits for the user to answer the OS prompt. If it
+    // fails, still register the token, which does not need the permission.
+    await _guardPush('permission request', _requestPermissions);
 
     try {
+      final hasApnsToken = await _waitForApnsToken();
+      if (!hasApnsToken) {
+        print(
+            '[PushNotif] APNS token not available; skipping FCM token registration for now.');
+        return false;
+      }
+
       print('[PushNotif] calling _messaging.getToken()...');
-      final token = await _messaging.getToken();
+      final token = await _messaging.getToken().timeout(_pushStepTimeout);
       print('[PushNotif] getToken() returned: $token');
       await _persistToken(token);
       print('[PushNotif] requestPermissionAndRegisterToken() done.');
@@ -392,7 +432,7 @@ class PushNotificationService {
     }
 
     try {
-      final freshToken = await _messaging.getToken();
+      final freshToken = await _messaging.getToken().timeout(_pushStepTimeout);
       await _persistToken(freshToken);
       return freshToken;
     } catch (error) {
@@ -493,7 +533,11 @@ class PushNotificationService {
 
     final title =
         notification?.title ?? message.data['title']?.toString() ?? 'Glowante';
-    final body = notification?.body ?? message.data['body']?.toString() ?? '';
+    // Data-only booking pushes carry their text in data['notification'].
+    final body = notification?.body ??
+        message.data['notification']?.toString() ??
+        message.data['body']?.toString() ??
+        '';
 
     final details = NotificationDetails(
       android:

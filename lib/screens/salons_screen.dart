@@ -14,7 +14,6 @@ import 'SalonDeal.dart';
 import 'SalonPackage.dart';
 import 'SalonTeams.dart';
 import 'notifications.dart';
-import 'owner_dashboard_screen.dart';
 import 'salon_detail_screen.dart';
 import '../services/stylist_branch_selection.dart';
 import '../utils/address_formatter.dart';
@@ -51,7 +50,6 @@ class SalonsScreenState extends State<SalonsScreen> {
   final Set<int> _cardStaffCountLoadingBranchIds = <int>{};
   final GlobalKey _fabKey = GlobalKey();
   final GlobalKey _fabPanelKey = GlobalKey();
-  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
 
   // @override
   // void initState() {
@@ -117,23 +115,6 @@ class SalonsScreenState extends State<SalonsScreen> {
   void _collapseFab() {
     if (!fabExpanded) return;
     setState(() => fabExpanded = false);
-  }
-
-  void collapseQuickActions() => _collapseFab();
-
-  void _openDrawerRoute(Widget screen) {
-    Navigator.pop(context);
-    Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
-  }
-
-  void _openOwnerDrawer() {
-    _collapseFab();
-    _dismissKeyboard();
-    if (context.read<SalonListCubit>().state.salons.isEmpty) {
-      Fluttertoast.showToast(msg: translateText('Please add a salon first'));
-      return;
-    }
-    _scaffoldKey.currentState?.openDrawer();
   }
 
   bool _isPointerInside(GlobalKey key, Offset globalPosition) {
@@ -689,13 +670,7 @@ class SalonsScreenState extends State<SalonsScreen> {
   Widget build(BuildContext context) {
     final hasSalon = context.watch<SalonListCubit>().state.salons.isNotEmpty;
     return Scaffold(
-      key: _scaffoldKey,
       backgroundColor: const Color(0xFFFBFAF8),
-      drawer: OwnerDashboardDrawer(
-        onOpen: _openDrawerRoute,
-        selectedBranchId:
-            StylistBranchSelectionStore.selectionNotifier.value.branchId,
-      ),
       appBar: _SalonsAppBar(
         searchController: _searchController,
         searchFocusNode: _searchFocusNode,
@@ -704,8 +679,7 @@ class SalonsScreenState extends State<SalonsScreen> {
         onHeaderTap: _collapseFab,
         toolbarHeight: 58,
         logoHeight: 28,
-        hasSalon: hasSalon,
-        onMenuTap: _openOwnerDrawer,
+        onBackTap: () => Navigator.maybePop(context),
         onAddSalonTap: (widget.readOnly || !hasSalon) ? null : _goToAddSalon,
         onNotificationTap: () {
           _collapseFab();
@@ -964,8 +938,7 @@ class _SalonsAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.onHeaderTap,
     this.toolbarHeight = 52,
     this.logoHeight = 34,
-    required this.hasSalon,
-    required this.onMenuTap,
+    required this.onBackTap,
     this.onAddSalonTap,
     required this.onNotificationTap,
   });
@@ -977,8 +950,7 @@ class _SalonsAppBar extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback? onHeaderTap;
   final double toolbarHeight;
   final double logoHeight;
-  final bool hasSalon;
-  final VoidCallback onMenuTap;
+  final VoidCallback onBackTap;
   final VoidCallback? onAddSalonTap;
   final VoidCallback onNotificationTap;
 
@@ -1015,14 +987,10 @@ class _SalonsAppBar extends StatelessWidget implements PreferredSizeWidget {
                         width: 56,
                         height: toolbarHeight,
                       ),
-                      onPressed: onMenuTap,
-                      tooltip: translateText('Menu'),
-                      icon: Icon(
-                        Icons.menu_rounded,
-                        color: hasSalon
-                            ? const Color(0xFF8B6500)
-                            : const Color(0xFFBDB5AE),
-                      ),
+                      onPressed: onBackTap,
+                      tooltip: translateText('Back'),
+                      icon: const BackButtonIcon(),
+                      color: const Color(0xFF8B6500),
                     ),
                   ),
                   // const SizedBox(width: 3),
@@ -3102,7 +3070,7 @@ class _SalonCard extends StatelessWidget {
   }
 }
 
-// Legacy modal retained for now; Salons tab now navigates to dedicated screens.
+// Legacy modal retained for now; Salons now navigates to dedicated screens.
 // ignore: unused_element
 class _SalonDetailsDialog extends StatelessWidget {
   const _SalonDetailsDialog({
