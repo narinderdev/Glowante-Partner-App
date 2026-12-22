@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../utils/address_formatter.dart';
+import 'user_role_session.dart';
 import '../utils/localization_helper.dart';
 
 class StylistBranchSelection {
@@ -191,6 +192,10 @@ class StylistBranchSelectionStore {
     }
     await prefs.setString(_selectedSalonNameKey, salonName);
     await prefs.setString(_selectedBranchNameKey, branchName);
+    await UserRoleSession.instance.selectBranchRole(
+      salonId: salonId,
+      branchId: branchId,
+    );
     if (selectionNotifier.value != selection) {
       selectionNotifier.value = selection;
     }

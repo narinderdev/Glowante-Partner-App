@@ -46,6 +46,7 @@ class _BottomNavState extends State<BottomNav> {
   late final GlobalKey<CategoryScreenState> _categoryScreenKey;
   late final VoidCallback _branchSelectionListener;
   StreamSubscription<BookingNotificationPayload>? _navPushSub;
+  int _permissionLoadSerial = 0;
   Set<String> _permissions = const <String>{};
   bool _hasPermissionPayload = false;
 
@@ -116,6 +117,7 @@ class _BottomNavState extends State<BottomNav> {
   }
 
   Future<void> _loadPermissions() async {
+    final serial = ++_permissionLoadSerial;
     final hasPermissionPayload =
         await UserRoleSession.instance.hasPersistedPermissions();
     final selection = await StylistBranchSelectionStore.load();
@@ -124,7 +126,7 @@ class _BottomNavState extends State<BottomNav> {
             branchId: selection.branchId,
           )
         : <String>{};
-    if (!mounted) return;
+    if (!mounted || serial != _permissionLoadSerial) return;
     setState(() {
       _hasPermissionPayload = hasPermissionPayload;
       _permissions = permissions;

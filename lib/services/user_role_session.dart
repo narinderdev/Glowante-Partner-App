@@ -188,6 +188,11 @@ class UserRoleSession {
     } else {
       await prefs.remove(_primaryRoleLabelKey);
     }
+    final salonId = prefs.getInt('selected_salon_id');
+    final branchId = prefs.getInt('selected_branch_id');
+    if (salonId != null && branchId != null) {
+      await selectBranchRole(salonId: salonId, branchId: branchId);
+    }
   }
 
   Future<void> persistUserSalons(Map<String, dynamic>? user) async {
@@ -279,6 +284,53 @@ class UserRoleSession {
     );
   }
 
+  /// Resolve the current workspace role within the selected salon and branch.
+  Future<Map<String, dynamic>?> _loadBranchRole({
+    required int salonId,
+    required int branchId,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final code = prefs.getString(_primaryRoleCodeKey)?.trim().toLowerCase();
+    for (final salon in await loadUserSalons()) {
+      if (_asInt(salon['id'] ?? salon['salonId']) != salonId) continue;
+      final branches = salon['branches'];
+      if (branches is! List) continue;
+      for (final branch in branches.whereType<Map>()) {
+        if (_asInt(branch['id'] ?? branch['branchId']) != branchId) continue;
+        final role = branch['role'];
+        if (role is Map &&
+            (code == null || role['code']?.toString().toLowerCase() == code)) {
+          return Map<String, dynamic>.from(role);
+        }
+      }
+    }
+    return null;
+  }
+
+  Future<void> selectBranchRole({
+    required int salonId,
+    required int? branchId,
+  }) async {
+    final role = branchId == null
+        ? null
+        : await _loadBranchRole(salonId: salonId, branchId: branchId);
+    final prefs = await SharedPreferences.getInstance();
+    final id = _asInt(role?['id']);
+    if (id == null) {
+      await prefs.remove(_primaryRoleIdKey);
+    } else {
+      await prefs.setInt(_primaryRoleIdKey, id);
+    }
+    // The workspace code controls the shell; switching salons must not turn
+    // a staff workspace into an owner workspace (or vice versa).
+    final label = role?['label']?.toString().trim();
+    if (label == null || label.isEmpty) {
+      await prefs.remove(_primaryRoleLabelKey);
+    } else {
+      await prefs.setString(_primaryRoleLabelKey, label);
+    }
+  }
+
   Future<bool> hasPersistedPermissions() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.containsKey(branchPermissionsJsonKey);
@@ -365,14 +417,20 @@ class UserRoleSession {
   Future<Set<String>> loadPermissions({int? branchId}) async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(branchPermissionsJsonKey);
-    if (raw == null || raw.trim().isEmpty) return <String>{};
+    if (raw == null || raw.trim().isEmpty) {
+      if (branchId == null) return <String>{};
+      return _loadUncachedBranchPermissions(branchId);
+    }
 
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return <String>{};
 
       if (branchId != null) {
-        return _permissionsFromList(decoded['$branchId']);
+        if (decoded.containsKey('$branchId')) {
+          return _permissionsFromList(decoded['$branchId']);
+        }
+        return _loadUncachedBranchPermissions(branchId);
       }
 
       final allPermissions = <String>{};
@@ -383,6 +441,16 @@ class UserRoleSession {
     } catch (_) {
       return <String>{};
     }
+  }
+
+  Future<Set<String>> _loadUncachedBranchPermissions(int branchId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final salonId = prefs.getInt('selected_salon_id');
+    if (salonId == null) return <String>{};
+    final role = await _loadBranchRole(salonId: salonId, branchId: branchId);
+    final raw = role?['permissions'];
+    if (raw is! List) return <String>{};
+    return raw.map(_permissionCode).whereType<String>().toSet();
   }
 
   Future<bool> hasPermission(String permission, {int? branchId}) async {
@@ -626,6 +694,11 @@ class UserRoleSession {
       await prefs.setString(_primaryRoleCodeKey, normalizedCode);
     } else {
       await prefs.remove(_primaryRoleCodeKey);
+    }
+    final salonId = prefs.getInt('selected_salon_id');
+    final branchId = prefs.getInt('selected_branch_id');
+    if (salonId != null && branchId != null) {
+      await selectBranchRole(salonId: salonId, branchId: branchId);
     }
   }
 
